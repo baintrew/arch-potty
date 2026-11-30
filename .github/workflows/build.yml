@@ -1,0 +1,27 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # built on Arch, obviously
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed base-devel pkgconf wayland wayland-protocols libxkbcommon
+
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: make CFLAGS='-O2 -Werror'
+
+      - name: Render a snapshot
+        run: ./arch-potty-snapshot -o arch-potty.png
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-potty-snapshot
+          path: arch-potty.png

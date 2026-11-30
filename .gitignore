@@ -1,0 +1,8 @@
+# build output
+/build/
+/arch-potty
+/arch-potty-snapshot
+
+# screenshots saved with S, and the snapshot tool's default output
+/arch-potty-*.png
+/arch-potty.png
