@@ -1,0 +1,24 @@
+// Dev container for GitHub Codespaces (or VS Code + Docker).
+//
+// Besides a C toolchain, it runs arch-potty in a headless Wayland compositor
+// (sway) and shows that desktop in your browser through noVNC on port 6080,
+// so you can see a real Wayland client running without a Linux desktop.
+{
+	"name": "arch-potty: Wayland in your browser",
+	"build": { "dockerfile": "Dockerfile" },
+	"hostRequirements": { "cpus": 2 },
+
+	// build once when the codespace is created, start the desktop on every start
+	"postCreateCommand": "make",
+	"postStartCommand": "bash .devcontainer/start.sh",
+
+	"forwardPorts": [6080],
+	"portsAttributes": {
+		"6080": { "label": "arch-potty desktop (noVNC)", "onAutoForward": "openPreview" }
+	},
+
+	"customizations": {
+		"vscode": { "extensions": ["ms-vscode.cpptools"] },
+		"codespaces": { "openFiles": ["src/main.c"] }
+	}
+}

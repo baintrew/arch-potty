@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>arch-potty: an Arch Linux porta potty in two-point perspective</title>
+<meta name="description" content="A porta potty with the Arch Linux emblem on its door, in two-point perspective through a 50 mm lens. Rendered in software by C code compiled to WebAssembly.">
+<meta property="og:title" content="arch-potty">
+<meta property="og:description" content="A porta potty with the Arch Linux emblem on its door: perspective converging right to left, station point right of center, 50 mm lens.">
+<meta property="og:image" content="https://raw.githubusercontent.com/baintrew/arch-potty/main/docs/arch-potty.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='5' y='3' width='14' height='19' rx='1.5' fill='%231793d1'/%3E%3Crect x='4' y='2' width='16' height='2.5' rx='1' fill='%23e9e7e0'/%3E%3C/svg%3E">
+<style>
+	html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; }
+	body { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #e6edf3; }
+	canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+	canvas.dragging { cursor: grabbing; }
+	#loading { position: fixed; inset: 0; display: grid; place-items: center; color: #8b949e; }
+	#panel { position: fixed; left: 12px; bottom: 12px; max-width: 290px; padding: 8px 12px;
+		background: rgba(13, 17, 23, 0.78); border: 1px solid #30363d; border-radius: 8px; }
+	#panel h1 { margin: 0 0 2px; font-size: 14px; }
+	#panel p { margin: 2px 0; color: #8b949e; }
+	#panel table { border-collapse: collapse; margin: 4px 0; }
+	#panel td { padding: 0 8px 1px 0; vertical-align: top; white-space: nowrap; }
+	kbd { font: 11px ui-monospace, monospace; padding: 0 3px; margin-right: 1px; border: 1px solid #484f58; border-radius: 4px; }
+	#panel .buttons { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0; }
+	button { font: inherit; color: inherit; background: #21262d; border: 1px solid #30363d;
+		border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+	button:hover { background: #30363d; }
+	a { color: #58a6ff; }
+	#panel.collapsed > :not(#toggle) { display: none; }
+	#toggle { position: absolute; right: 6px; top: 4px; padding: 0 6px; }
+</style>
+</head>
+<body>
+<canvas id="screen" tabindex="0" aria-label="A porta potty with the Arch Linux emblem on its door"></canvas>
+<div id="loading">Loading…</div>
+<div id="panel">
+	<button id="toggle" title="hide / show">–</button>
+	<h1>arch-potty</h1>
+	<p>Arch Linux porta potty: two-point perspective, 50&nbsp;mm lens. C code compiled to WebAssembly.</p>
+	<table>
+		<tr><td><kbd>G</kbd></td><td>perspective guides</td></tr>
+		<tr><td><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd>, drag</td><td>station point, eye level</td></tr>
+		<tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>turn the potty</td></tr>
+		<tr><td><kbd>+</kbd> <kbd>−</kbd>, wheel</td><td>lens, 14 to 200 mm</td></tr>
+		<tr><td><kbd>V</kbd></td><td>dolly zoom</td></tr>
+		<tr><td><kbd>F</kbd> <kbd>S</kbd> <kbd>R</kbd></td><td>fullscreen, save PNG, reset</td></tr>
+	</table>
+	<div class="buttons">
+		<button data-key="6">Guides</button>
+		<button data-key="9">Dolly zoom</button>
+		<button data-key="8">Lens −</button>
+		<button data-key="7">Lens +</button>
+		<button data-key="10">Reset</button>
+	</div>
+	<p>The original is a native Wayland client:
+		<a href="https://github.com/baintrew/arch-potty">source on GitHub</a>.</p>
+</div>
+<script src="arch-potty.js"></script>
+<script>
+"use strict";
+const canvas = document.getElementById("screen");
+const ctx = canvas.getContext("2d");
+const half = document.createElement("canvas"); /* low-resolution frames while moving */
+const halfCtx = half.getContext("2d");
+
+/* key codes understood by potty_key() in web.c */
+const HELD = 6, GUIDES = 6, LONGER = 7, SHORTER = 8, DOLLY = 9, RESET = 10;
+const KEYS = {
+	ArrowLeft: 0, ArrowRight: 1, ArrowUp: 2, ArrowDown: 3, "[": 4, "]": 5,
+	g: GUIDES, G: GUIDES, "+": LONGER, "=": LONGER, "-": SHORTER, "_": SHORTER,
+	v: DOLLY, V: DOLLY, r: RESET, R: RESET,
+};
+
+createPotty().then((M) => {
+	document.getElementById("loading").remove();
+	M._potty_init();
+
+	let scheduled = false, dirty = true, moving = false, last = null, dragging = null, wheel = 0;
+	const schedule = () => {
+		if (!scheduled) {
+			scheduled = true;
+			requestAnimationFrame(frame);
+		}
+	};
+	const poke = () => { dirty = true; schedule(); };
+
+	function draw(fast) {
+		const dpr = Math.min(window.devicePixelRatio || 1, 2);
+		let w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+		const limit = Math.min(1, Math.sqrt(2.4e6 / (w * h))); /* keep it interactive */
+		w = Math.max(16, Math.round(w * limit));
+		h = Math.max(16, Math.round(h * limit));
+		if (canvas.width !== w || canvas.height !== h) {
+			canvas.width = w;
+			canvas.height = h;
+		}
+		const rw = fast ? Math.max(16, w >> 1) : w, rh = fast ? Math.max(16, h >> 1) : h;
+		const ptr = M._potty_render(rw, rh, rh / 800);
+		if (!ptr)
+			return;
+		const image = new ImageData(new Uint8ClampedArray(M.HEAPU8.buffer, ptr, rw * rh * 4), rw, rh);
+		if (fast) {
+			half.width = rw;
+			half.height = rh;
+			halfCtx.putImageData(image, 0, 0);
+			ctx.imageSmoothingEnabled = true;
+			ctx.drawImage(half, 0, 0, w, h);
+		} else {
+			ctx.putImageData(image, 0, 0);
+		}
+	}
+
+	function frame(t) {
+		scheduled = false;
+		const dt = last === null ? 0 : Math.min((t - last) / 1000, 0.1);
+		const wasMoving = moving;
+		moving = M._potty_tick(dt) !== 0;
+		last = moving ? t : null;
+		if (moving || dragging) {
+			draw(true);
+			schedule();
+		} else if (dirty || wasMoving) {
+			draw(false); /* full resolution once things stand still */
+		}
+		dirty = false;
+	}
+
+	addEventListener("resize", poke);
+	addEventListener("blur", () => {
+		for (let k = 0; k < HELD; k++)
+			M._potty_key(k, 0);
+	});
+	addEventListener("keydown", (e) => {
+		if (e.ctrlKey || e.metaKey || e.altKey)
+			return;
+		if (e.key === "f" || e.key === "F") {
+			if (document.fullscreenElement)
+				document.exitFullscreen();
+			else
+				document.documentElement.requestFullscreen?.();
+			return;
+		}
+		if (e.key === "s" || e.key === "S") {
+			canvas.toBlob((blob) => {
+				const a = document.createElement("a");
+				a.href = URL.createObjectURL(blob);
+				a.download = "arch-potty.png";
+				a.click();
+				setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+			});
+			return;
+		}
+		const k = KEYS[e.key];
+		if (k === undefined)
+			return;
+		e.preventDefault();
+		if (!e.repeat || k >= HELD) /* held keys animate on their own */
+			M._potty_key(k, 1);
+		poke();
+	});
+	addEventListener("keyup", (e) => {
+		const k = KEYS[e.key];
+		if (k !== undefined && k < HELD)
+			M._potty_key(k, 0);
+	});
+
+	canvas.addEventListener("wheel", (e) => {
+		e.preventDefault();
+		wheel += e.deltaY * (e.deltaMode === 1 ? 33 : 1);
+		for (; wheel <= -100; wheel += 100)
+			M._potty_key(LONGER, 1);
+		for (; wheel >= 100; wheel -= 100)
+			M._potty_key(SHORTER, 1);
+		poke();
+	}, { passive: false });
+
+	/* drag: sideways moves the station point, up/down changes the eye level */
+	canvas.addEventListener("pointerdown", (e) => {
+		dragging = { x: e.clientX, y: e.clientY };
+		canvas.setPointerCapture(e.pointerId);
+		canvas.classList.add("dragging");
+		schedule();
+	});
+	canvas.addEventListener("pointermove", (e) => {
+		if (!dragging)
+			return;
+		const scale = 6 / Math.max(innerWidth, 1);
+		M._potty_move((e.clientX - dragging.x) * scale, -(e.clientY - dragging.y) * scale * 0.5, 0);
+		dragging = { x: e.clientX, y: e.clientY };
+		schedule();
+	});
+	const endDrag = () => {
+		if (dragging) {
+			dragging = null;
+			canvas.classList.remove("dragging");
+			poke();
+		}
+	};
+	canvas.addEventListener("pointerup", endDrag);
+	canvas.addEventListener("pointercancel", endDrag);
+
+	for (const b of document.querySelectorAll("button[data-key]")) {
+		b.addEventListener("click", () => {
+			M._potty_key(Number(b.dataset.key), 1);
+			poke();
+		});
+	}
+	document.getElementById("toggle").addEventListener("click", (e) => {
+		const panel = document.getElementById("panel");
+		panel.classList.toggle("collapsed");
+		e.target.textContent = panel.classList.contains("collapsed") ? "?" : "–";
+	});
+	if (innerWidth < 900) /* small screens: start with the help folded away */
+		document.getElementById("toggle").click();
+
+	canvas.focus();
+	schedule();
+});
+</script>
+</body>
+</html>

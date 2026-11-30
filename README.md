@@ -11,6 +11,13 @@ two-point perspective, through a 50 mm lens.
 There's no GPU, no GUI toolkit and no image files. Every pixel comes from a small
 software 3D renderer, and the window is driven directly by the Wayland protocol.
 
+**Try it without installing anything:**
+[**play with it in your browser**](https://baintrew.github.io/arch-potty/)
+(the same renderer compiled to WebAssembly), or run the real Wayland client
+in a cloud dev environment:
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/baintrew/arch-potty?quickstart=1)
+
 ![The Arch Linux porta potty](docs/arch-potty.png)
 
 ## The prompt, in code
@@ -67,6 +74,38 @@ make snapshot
 ./arch-potty-snapshot -o potty.png --guides --focal 24 --dist 4.1
 ./arch-potty-snapshot --help
 ```
+
+### In a browser
+
+**The WebAssembly version** lives at <https://baintrew.github.io/arch-potty/>.
+It's the same renderer with [`web/web.c`](web/web.c) standing in for the
+Wayland code: a `<canvas>` plays the part of the `wl_surface`, and
+`requestAnimationFrame` plays the part of `wl_surface.frame`. It's rebuilt and
+republished by GitHub Pages on every push (`make web` builds it locally if you
+have [Emscripten](https://emscripten.org)).
+
+**The real Wayland client** runs in GitHub Codespaces. Click the
+*Open in GitHub Codespaces* button above. The dev container in
+[`.devcontainer/`](.devcontainer) builds the app and starts a headless Sway
+compositor with arch-potty in it. It streams that desktop to your browser
+through wayvnc and noVNC on port 6080, which opens in a preview tab. Click
+into the desktop once so it gets your keyboard. To try your own changes, edit
+the code and press `Q` in the app: it gets rebuilt and restarted.
+
+Things to know about Codespaces:
+
+- **You pay for running time, not for visitors.** It counts against your
+  monthly free quota the whole time it runs, whether or not anyone looks at it.
+  A personal account gets 120 core-hours a month, and this uses the smallest
+  2-core machine, so that's 2 core-hours per hour, or about 60 hours a month.
+- **It doesn't stay up.** A codespace stops after 30 minutes without anyone
+  typing in it (you can raise that to 4 hours). It also stops after 12 hours no
+  matter what. So it's for trying things, not for hosting. The browser version
+  above is the one that stays up.
+- To show someone else the desktop, make port 6080 *Public* in the Ports tab.
+  Anyone with the link can then watch and press keys, but the Sway config has
+  no key bindings, so all they can control is the potty. Stop the codespace
+  when you're done, and it stops counting.
 
 ### Controls
 
@@ -160,6 +199,9 @@ loop with timers, or swapping the software renderer for EGL + OpenGL ES.
 - [`src/shm.c`](src/shm.c) creates the shared memory and [`src/png.c`](src/png.c)
   writes screenshots (a valid PNG without zlib, thanks to "stored" deflate
   blocks).
+- [`web/`](web) is the browser front end: [`web/web.c`](web/web.c) is the
+  WebAssembly counterpart of `main.c`, and [`web/index.html`](web/index.html)
+  draws its frames into a `<canvas>` and forwards keys and drags.
 
 ## Credits
 

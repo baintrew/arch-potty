@@ -3,6 +3,7 @@
 #
 #   make             build ./arch-potty (Wayland) and ./arch-potty-snapshot
 #   make snapshot    build only the snapshot tool (no Wayland needed)
+#   make web         build the WebAssembly version into build/web (needs emcc)
 #   make run         build and run
 #   make clean
 
@@ -75,7 +76,26 @@ build/snapshot.o: src/canvas.h src/png.h src/scene.h src/vec.h
 run: arch-potty
 	./arch-potty
 
+# --- the WebAssembly version, for browsers (needs Emscripten's emcc) ----------
+# Same renderer, with web/web.c in place of the Wayland code in main.c.
+EMCC ?= emcc
+WEB_SRCS = web/web.c src/canvas.c src/font.c src/scene.c src/arch_logo.c
+EMFLAGS = -O3 -std=c11 -Wall -Wextra -D_POSIX_C_SOURCE=200809L -Isrc \
+	-sMODULARIZE=1 -sEXPORT_NAME=createPotty -sENVIRONMENT=web \
+	-sALLOW_MEMORY_GROWTH=1 -sEXPORTED_RUNTIME_METHODS=HEAPU8 \
+	-sEXPORTED_FUNCTIONS=_potty_init,_potty_key,_potty_move,_potty_tick,_potty_render
+
+web: build/web/index.html build/web/arch-potty.js
+
+build/web/arch-potty.js: $(WEB_SRCS) src/canvas.h src/scene.h src/font.h src/arch_logo.h src/vec.h
+	mkdir -p build/web
+	$(EMCC) $(EMFLAGS) -o $@ $(WEB_SRCS)
+
+build/web/index.html: web/index.html
+	mkdir -p build/web
+	cp web/index.html $@
+
 clean:
 	rm -rf build arch-potty arch-potty-snapshot
 
-.PHONY: all snapshot run clean
+.PHONY: all snapshot web run clean
